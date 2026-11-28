@@ -1,0 +1,359 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// User & Settings
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  applications     JobApplication[]
+  resumes          Resume[]
+  statusSettings   ApplicationStatusSetting[]
+  reminderSettings ReminderSetting?
+  calendarEvents   CalendarEvent[]
+}
+
+// Per-user customizable status workflow (seeded with defaults on registration)
+model ApplicationStatusSetting {
+  id        String   @id @default(uuid())
+  userId    String
+  name      String
+  order     Int
+  isDefault Boolean  @default(false)
+  isActive  Boolean  @default(true)
+  color     String   @default("#2563eb")
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, name])
+  @@index([userId])
+}
+
+model ReminderSetting {
+  id                      String  @id @default(uuid())
+  userId                  String  @unique
+  followUpReminderDays    Int     @default(1)
+  interviewReminderHours  Int     @default(24)
+  showOverdueBanner       Boolean @default(true)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ---------------------------------------------------------------------------
+// Core: Job Application
+// ---------------------------------------------------------------------------
+
+enum WorkMode {
+  REMOTE
+  HYBRID
+  ONSITE
+}
+
+enum EmploymentType {
+  FULL_TIME
+  CONTRACT
+  INTERNSHIP
+  PART_TIME
+}
+
+enum ApplicationSource {
+  LINKEDIN
+  NAUKRI
+  INDEED
+  COMPANY_CAREER_PAGE
+  FOUNDIT
+  REFERRAL
+  GLASSDOOR
+  OTHER
+}
+
+enum Priority {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+model JobApplication {
+  id     String @id @default(uuid())
+  userId String
+
+  // Job information
+  companyName        String
+  jobTitle            String
+  jobDescription      String?
+  jobRequisitionId    String?
+  jobPostingUrl       String?
+  jobLocation         String?
+  workMode            WorkMode?
+  employmentType      EmploymentType?
+  experienceRequired  String?
+  salaryRange         String?
+  skillsRequired      String?
+
+  // Application information
+  applicationDate   DateTime?
+  source            ApplicationSource @default(OTHER)
+  applicationUrl    String?
+  currentStatus     String            @default("Interested")
+  priority          Priority          @default(MEDIUM)
+  notes             String?
+
+  isArchived Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  user           User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contacts       JobContact[]
+  resumes        ApplicationResume[]
+  statusHistory  ApplicationStatusHistory[]
+  communications Communication[]
+  followUps      FollowUp[]
+  interviews     Interview[]
+  activities     ApplicationActivity[]
+  calendarEvents CalendarEvent[]
+
+  @@index([userId])
+  @@index([userId, currentStatus])
+  @@index([userId, applicationDate])
+  @@index([companyName])
+}
+
+model ApplicationStatusHistory {
+  id             String   @id @default(uuid())
+  applicationId  String
+  previousStatus String?
+  newStatus      String
+  changedAt      DateTime @default(now())
+  notes          String?
+
+  application JobApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId])
+}
+
+model ApplicationActivity {
+  id            String   @id @default(uuid())
+  applicationId String
+  type          String // e.g. CREATED, STATUS_CHANGE, RESUME_ATTACHED, COMMUNICATION_ADDED, INTERVIEW_SCHEDULED, FOLLOWUP_CREATED, NOTE
+  description   String
+  metadata      Json?
+  createdAt     DateTime @default(now())
+
+  application JobApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Contacts (recruiter / hiring manager) — scoped to an application
+// ---------------------------------------------------------------------------
+
+model JobContact {
+  id                      String  @id @default(uuid())
+  applicationId           String
+  recruiterName           String?
+  recruiterDesignation    String?
+  hiringManagerName       String?
+  hiringManagerDesignation String?
+  email                   String?
+  mobileNumber            String?
+  linkedinUrl             String?
+  otherContact            String?
+  createdAt               DateTime @default(now())
+
+  application    JobApplication   @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  communications Communication[]
+
+  @@index([applicationId])
+}
+
+// ---------------------------------------------------------------------------
+// Resume Library
+// ---------------------------------------------------------------------------
+
+model Resume {
+  id             String   @id @default(uuid())
+  userId         String
+  storedFileName String // on-disk filename (uuid-based)
+  originalName   String
+  versionLabel   String?
+  description    String?
+  specialization String?
+  fileSize       Int
+  mimeType       String
+  isArchived     Boolean  @default(false) // soft delete - never remove file while referenced
+  uploadedAt     DateTime @default(now())
+
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  applications ApplicationResume[]
+
+  @@index([userId])
+}
+
+// Permanent association between a submitted resume version and an application.
+// This record is never overwritten when the resume library changes.
+model ApplicationResume {
+  id            String   @id @default(uuid())
+  applicationId String
+  resumeId      String
+  versionLabelSnapshot String // frozen label/filename at time of submission
+  submittedAt   DateTime @default(now())
+  note          String?
+
+  application JobApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  resume      Resume         @relation(fields: [resumeId], references: [id], onDelete: Restrict)
+
+  @@index([applicationId])
+  @@index([resumeId])
+}
+
+// ---------------------------------------------------------------------------
+// Communication & Follow-ups
+// ---------------------------------------------------------------------------
+
+enum CommunicationType {
+  PHONE_CALL
+  EMAIL
+  LINKEDIN
+  WHATSAPP
+  SMS
+  OTHER
+}
+
+model Communication {
+  id                   String            @id @default(uuid())
+  applicationId        String
+  contactId            String?
+  type                 CommunicationType
+  communicationDate    DateTime
+  summary              String
+  recruiterUpdate      String?
+  promisedUpdateDate   DateTime?
+  nextActionRequired   String?
+  notes                String?
+  createdAt            DateTime          @default(now())
+
+  application JobApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  contact     JobContact?    @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  followUp    FollowUp?
+
+  @@index([applicationId])
+}
+
+enum FollowUpStatus {
+  PENDING
+  COMPLETED
+  RESCHEDULED
+}
+
+model FollowUp {
+  id              String         @id @default(uuid())
+  applicationId   String
+  communicationId String?        @unique
+  followUpDate    DateTime
+  status          FollowUpStatus @default(PENDING)
+  notes           String?
+  completedAt     DateTime?
+  createdAt       DateTime       @default(now())
+
+  application   JobApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  communication Communication? @relation(fields: [communicationId], references: [id], onDelete: SetNull)
+
+  @@index([applicationId])
+  @@index([followUpDate])
+  @@index([status])
+}
+
+// ---------------------------------------------------------------------------
+// Interviews
+// ---------------------------------------------------------------------------
+
+enum InterviewType {
+  SCREENING
+  TECHNICAL
+  MANAGERIAL
+  HR
+  ASSESSMENT
+}
+
+enum InterviewMode {
+  ONLINE
+  PHONE
+  IN_PERSON
+}
+
+enum InterviewStatus {
+  SCHEDULED
+  COMPLETED
+  RESCHEDULED
+  CANCELLED
+}
+
+model Interview {
+  id               String          @id @default(uuid())
+  applicationId    String
+  roundLabel       String
+  type             InterviewType
+  interviewDate    DateTime
+  startTime        String?
+  endTime          String?
+  mode             InterviewMode   @default(ONLINE)
+  meetingLink      String?
+  interviewerName  String?
+  interviewerEmail String?
+  status           InterviewStatus @default(SCHEDULED)
+  preparationNotes String?
+  questionsAsked   String?
+  feedback         String?
+  result           String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  application JobApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId])
+  @@index([interviewDate])
+}
+
+// ---------------------------------------------------------------------------
+// Calendar (custom standalone events; interviews & follow-ups are merged in
+// at query time so they are never duplicated)
+// ---------------------------------------------------------------------------
+
+enum CalendarEventCategory {
+  INTERVIEW
+  FOLLOW_UP
+  CALLBACK
+  OTHER
+}
+
+model CalendarEvent {
+  id            String                @id @default(uuid())
+  userId        String
+  applicationId String?
+  title         String
+  category      CalendarEventCategory @default(OTHER)
+  eventDate     DateTime
+  notes         String?
+  createdAt     DateTime              @default(now())
+
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  application JobApplication?  @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([eventDate])
+  @@index([userId])
+}
