@@ -1,4 +1,6 @@
 import { Router } from "express";
+import path from "path";
+import { randomUUID } from "crypto";
 import { z } from "zod";
 import { prisma } from "../config/prisma";
 import { requireAuth } from "../middleware/auth";
@@ -7,6 +9,7 @@ import { ApiError } from "../utils/errors";
 import { logActivity } from "../services/activityService";
 import { getOwnedApplicationOrThrow } from "../services/applicationAccess";
 import { resumeUpload } from "../middleware/upload";
+import { resumeStorage } from "../services/storageService";
 
 const router = Router({ mergeParams: true });
 router.use(requireAuth);
@@ -72,10 +75,13 @@ router.post(
     if (!req.file) throw ApiError.badRequest("A resume file (PDF or DOCX) is required");
     const data = uploadMetaSchema.parse(req.body);
 
+    const storageKey = `${randomUUID()}${path.extname(req.file.originalname)}`;
+    await resumeStorage.save(storageKey, req.file.buffer, req.file.mimetype);
+
     const resume = await prisma.resume.create({
       data: {
         userId: req.userId!,
-        storedFileName: req.file.filename,
+        storedFileName: storageKey,
         originalName: req.file.originalname,
         versionLabel: data.versionLabel ?? req.file.originalname,
         description: data.description ?? undefined,

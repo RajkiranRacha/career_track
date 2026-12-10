@@ -1,13 +1,13 @@
 import { Router } from "express";
 import path from "path";
-import fs from "fs";
+import { randomUUID } from "crypto";
 import { z } from "zod";
 import { prisma } from "../config/prisma";
 import { requireAuth } from "../middleware/auth";
 import { asyncHandler } from "../utils/asyncHandler";
 import { ApiError } from "../utils/errors";
 import { resumeUpload } from "../middleware/upload";
-import { env } from "../config/env";
+import { resumeStorage } from "../services/storageService";
 
 const router = Router();
 router.use(requireAuth);
@@ -40,10 +40,13 @@ router.post(
     if (!req.file) throw ApiError.badRequest("A resume file (PDF or DOCX) is required");
     const data = metadataSchema.parse(req.body);
 
+    const storageKey = `${randomUUID()}${path.extname(req.file.originalname)}`;
+    await resumeStorage.save(storageKey, req.file.buffer, req.file.mimetype);
+
     const resume = await prisma.resume.create({
       data: {
         userId: req.userId!,
-        storedFileName: req.file.filename,
+        storedFileName: storageKey,
         originalName: req.file.originalname,
         versionLabel: data.versionLabel ?? req.file.originalname,
         description: data.description ?? undefined,
@@ -92,13 +95,17 @@ router.get(
     const resume = await prisma.resume.findFirst({ where: { id: req.params.id, userId: req.userId! } });
     if (!resume) throw ApiError.notFound("Resume not found");
 
-    const filePath = path.join(env.uploadsDir, resume.storedFileName);
-    if (!fs.existsSync(filePath)) throw ApiError.notFound("Resume file is missing from storage");
+    let stream: NodeJS.ReadableStream;
+    try {
+      stream = await resumeStorage.readStream(resume.storedFileName);
+    } catch {
+      throw ApiError.notFound("Resume file is missing from storage");
+    }
 
     const disposition = req.query.download === "true" ? "attachment" : "inline";
     res.setHeader("Content-Type", resume.mimeType);
     res.setHeader("Content-Disposition", `${disposition}; filename="${encodeURIComponent(resume.originalName)}"`);
-    fs.createReadStream(filePath).pipe(res);
+    stream.pipe(res);
   })
 );
 
@@ -114,9 +121,8 @@ router.delete(
 
     if (usageCount === 0) {
       // Never used by any application — safe to remove the file entirely.
-      const filePath = path.join(env.uploadsDir, resume.storedFileName);
       await prisma.resume.delete({ where: { id: resume.id } });
-      fs.promises.unlink(filePath).catch(() => undefined);
+      resumeStorage.remove(resume.storedFileName).catch(() => undefined);
       return res.status(204).send();
     }
 

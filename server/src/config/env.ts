@@ -20,4 +20,13 @@ export const env = {
     .map((o) => o.trim()),
   maxUploadSizeBytes: Number(process.env.MAX_UPLOAD_SIZE_BYTES ?? 10 * 1024 * 1024),
   uploadsDir: "uploads/resumes",
+  // Resume storage: when all five S3_* vars are set, resumes are stored in
+  // an S3-compatible bucket (Backblaze B2, Cloudflare R2, AWS S3, ...);
+  // otherwise they fall back to local disk (uploadsDir), which is fine for
+  // local development but not for a multi-instance deployment.
+  s3Endpoint: process.env.S3_ENDPOINT,
+  s3Region: process.env.S3_REGION,
+  s3AccessKeyId: process.env.S3_ACCESS_KEY_ID,
+  s3SecretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
+  s3Bucket: process.env.S3_BUCKET_NAME,
 };

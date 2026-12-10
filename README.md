@@ -135,6 +135,50 @@ All endpoints are under `/api` and (except `/api/auth/register` and `/api/auth/l
 ## Production notes
 
 - Set a strong, unique `JWT_SECRET` and a managed PostgreSQL instance for `DATABASE_URL`.
-- Resume uploads are stored on local disk under `server/uploads/resumes`. For a multi-instance production deployment, point this at a persistent volume or swap the storage layer for an object store (S3-compatible) — the upload middleware (`server/src/middleware/upload.ts`) is the only place that would need to change.
+- Resume uploads default to local disk (`server/uploads/resumes`), which does not survive across instances or redeploys on most hosts. Set the five `S3_*` env vars (see `server/.env.example`) to switch storage to an S3-compatible bucket (Backblaze B2, Cloudflare R2, AWS S3, etc.) instead — no code change needed, `server/src/services/storageService.ts` picks the driver automatically based on which env vars are present.
 - Run `npm run prisma:deploy` (inside `server/`) instead of `prisma:migrate` in production environments.
 - CORS is restricted to `CLIENT_ORIGIN` from `server/.env` — update it to your deployed frontend's URL.
+
+## Deployment (free tier)
+
+This combination keeps the whole app on free tiers while covering generous Postgres and file storage limits.
+
+| Piece | Service | Why |
+|---|---|---|
+| Frontend | [Vercel](https://vercel.com) | Free static hosting for the Vite build |
+| Backend | [Render](https://render.com) | Free web service for the Express API |
+| Database | [Neon](https://neon.tech) | Free serverless Postgres (1 GB/project) |
+| Resume files | [Backblaze B2](https://www.backblaze.com/cloud-storage) | Free 10 GB S3-compatible object storage, no card required |
+
+### 1. Database — Neon
+
+1. Create a free project at [neon.tech](https://neon.tech).
+2. Copy the pooled connection string it gives you into `DATABASE_URL`.
+
+### 2. Resume storage — Backblaze B2
+
+No card required for the free 10 GB tier.
+
+1. Sign up at [backblaze.com/cloud-storage](https://www.backblaze.com/cloud-storage) and create a bucket (e.g. `careertrack-resumes`), set to **Private**.
+2. On the bucket's details page, note the **Endpoint** (e.g. `s3.us-west-002.backblazeb2.com`) — the region is the middle segment (e.g. `us-west-002`).
+3. Go to **Application Keys** and create a new key scoped to just that bucket, with **Read and Write** access.
+4. Note the **keyID** and **applicationKey** it shows (only shown once) — these become `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`.
+5. Set `S3_ENDPOINT="https://s3.us-west-002.backblazeb2.com"` (prefix the endpoint with `https://`), `S3_REGION="us-west-002"`, and `S3_BUCKET_NAME="careertrack-resumes"`.
+
+### 3. Backend — Render
+
+This repo includes `render.yaml` at the root, so you can use Render's Blueprint flow:
+
+1. In Render, choose **New > Blueprint** and point it at this repo.
+2. Render reads `render.yaml` and creates a free web service rooted at `server/`.
+3. Fill in the env vars it prompts for: `DATABASE_URL` (from Neon), `CLIENT_ORIGIN` (your Vercel URL, add it after step 4), and the five `S3_*` values. `JWT_SECRET` is generated for you.
+4. Deploy. The build runs `npm install && npm run build`; the start command runs migrations (`prisma migrate deploy`) then starts the server.
+
+Note: Render's free web services spin down after ~15 minutes of inactivity and take a few seconds to cold-start on the next request.
+
+### 4. Frontend — Vercel
+
+1. Import this repo into Vercel and set the project's **Root Directory** to `client`.
+2. Vercel auto-detects the Vite framework preset (build command `npm run build`, output `dist`). The included `client/vercel.json` adds an SPA rewrite so client-side routes work on refresh/direct link.
+3. Set the env var `VITE_API_URL` to your Render service's URL (e.g. `https://careertrack-api.onrender.com`).
+4. Deploy, then update `CLIENT_ORIGIN` on the Render service to this Vercel URL so CORS allows it.

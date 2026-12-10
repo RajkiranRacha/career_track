@@ -7,3 +7,4 @@ server/uploads/resumes/*
 !server/uploads/resumes/.gitkeep
 *.log
 .DS_Store
+.mcp.json
